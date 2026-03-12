@@ -9,9 +9,11 @@ except ImportError:
 class Epd2in13v3(Epd2in13v2):
     @staticmethod
     def _init_display():
+        print("Display initializing.")
         epd = epd2in13_V3.EPD()
         epd.init()
         epd.Clear(0xFF)
+        print("Display initialized.")
         return epd
 
     def close(self):

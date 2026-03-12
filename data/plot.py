@@ -1,7 +1,91 @@
 import math
+from datetime import datetime, timezone
 from config.config import config
 
 class Plot:
+    @staticmethod
+    def rounded_rect(draw, xy, radius=12, fill=None, outline=None):
+        """Draw a rounded rectangle. xy=(x0, y0, x1, y1)."""
+        # Pillow has rounded_rectangle; fall back to plain rectangle if missing
+        if hasattr(draw, 'rounded_rectangle'):
+            draw.rounded_rectangle(xy, radius=radius, fill=fill, outline=outline)
+        else:
+            draw.rectangle(xy, fill=fill, outline=outline)
+
+    @staticmethod
+    def _center_text(draw, rect, text, font):
+        """Return (x,y) to center `text` within rect=(x0,y0,x1,y1)."""
+        x0, y0, x1, y1 = rect
+        # Prefer textbbox for accuracy, fall back to textsize
+        if hasattr(draw, 'textbbox'):
+            l, t, r, b = draw.textbbox((0, 0), text, font=font)
+            w, h = (r - l), (b - t)
+        else:
+            w, h = draw.textsize(text, font=font)
+        return (x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h) / 2)
+
+    @staticmethod
+    def header_bar(draw, text_left, text_right, y, width, height, font, fill_rect=None, fill_text=None, radius=10, padding=10):
+        """Draw a full-width header bar with left and right text at row y.
+        width/height describe the bar size.
+        """
+        rect = (0, y, width, y + height)
+        Plot.rounded_rect(draw, rect, radius=radius, fill=fill_rect)
+        # Left text
+        if text_left:
+            if hasattr(draw, 'textbbox'):
+                lbox = draw.textbbox((0, 0), text_left, font=font)
+                lh = lbox[3] - lbox[1]
+            else:
+                _, lh = draw.textsize(text_left, font=font)
+            draw.text((padding, y + (height - lh) / 2), text_left, font=font, fill=fill_text)
+        # Right text
+        if text_right:
+            if hasattr(draw, 'textlength'):
+                tw = draw.textlength(text_right, font)
+            else:
+                tw, _ = draw.textsize(text_right, font)
+            draw.text((width - padding - tw, y + (height - (font.size if hasattr(font, 'size') else 12)) / 2), text_right, font=font, fill=fill_text)
+
+    @staticmethod
+    def stat_card(draw, rect, title="", value="", title_font=None, value_font=None, fill_rect=None, title_fill=None, value_fill=None, radius=14, title_y_offset=8, value_y_offset=-8):
+        """Generic card: rounded background + centered title and value."""
+        Plot.rounded_rect(draw, rect, radius=radius, fill=fill_rect)
+        x0, y0, x1, y1 = rect
+        # Title near top center
+        if title:
+            if hasattr(draw, 'textlength'):
+                tw = draw.textlength(title, title_font)
+            else:
+                tw, _ = draw.textsize(title, title_font)
+            draw.text((x0 + (x1 - x0 - tw) / 2, y0 + title_y_offset), title, font=title_font, fill=title_fill)
+        # Value centered lower
+        if value:
+            # Reserve some space at bottom; center vertically toward lower half
+            mid_rect = (x0 + 8, y0 + (y1 - y0) / 2 + value_y_offset, x1 - 8, y1 - 8)
+            pos = Plot._center_text(draw, mid_rect, value, value_font)
+            draw.text(pos, value, font=value_font, fill=value_fill)
+
+    @staticmethod
+    def countdown_text(target_dt, now=None):
+        """Return a human string like '2 yrs 209 days 13 hrs 40 mins' until target_dt.
+        Expects timezone-aware datetimes or naive in local time equally for both params.
+        """
+        now = now or datetime.now(tz=target_dt.tzinfo) if hasattr(target_dt, 'tzinfo') else datetime.now()
+        delta = target_dt - now
+        # If past, show 0s
+        total_seconds = max(int(delta.total_seconds()), 0)
+        minutes, _ = divmod(total_seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        days, hours = divmod(hours, 24)
+        years, days = divmod(days, 365)
+        parts = []
+        if years:
+            parts.append(f"{years} yrs")
+        parts.append(f"{days} days")
+        parts.append(f"{hours} hrs")
+        parts.append(f"{minutes} mins")
+        return " ".join(parts)
     @staticmethod
     def line(prices, size=(100, 100), position=(0, 0), draw=None, fill=None):
         assert draw
@@ -51,7 +135,7 @@ class Plot:
     @staticmethod
     def caption(price, y, screen_width, font, draw, fill=None, currency_offset=-1, price_offset=60):
         draw.text((currency_offset, y), config.currency[:3], font=font, fill=fill)
-        price_text = Plot.human_format(price, 8, 2)
+        price_text = Plot.human_format(price, 4, 0, format="usd")
         text_width = draw.textlength(price_text, font)
         price_position = (((screen_width - text_width - price_offset) / 2) + price_offset, y)
         draw.text(price_position, price_text, font=font, fill=fill)
@@ -118,7 +202,11 @@ class Plot:
 
     # TODO: Adapt for big numbers 1k, 1m, etc
     @staticmethod
-    def human_format(number, length, fractional_minimal=0):
+    def human_format(number, length, fractional_minimal=0, format=None):
+        if format in ("percent", "%"):
+            return f"{number:.{fractional_minimal}f}%"
+        elif format in ("usd", "$"):
+            return f"${number:,.{fractional_minimal}f}"
         magnitude = 0
         num = number
         while abs(num) >= 10:
